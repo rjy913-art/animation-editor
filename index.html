@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>아이패드용 애니메이션 웹 에디터 (완성본 v5)</title>
+<title>애니메이션 만들기</title>
+<link rel="apple-touch-icon" href="./아니/animation-icon-v2.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gifshot/0.3.2/gifshot.min.js"></script>
 <style>
     body { margin: 0; padding: 0; font-family: 'Pretendard', sans-serif; background: #2c2c2c; color: white; display: flex; flex-direction: column; height: 100vh; overflow: hidden; touch-action: none; }
@@ -36,9 +37,13 @@
     canvas { position: absolute; top: 0; left: 0; }
     #layers-container { position: absolute; top: 0; left: 0; z-index: 1; }
     #onion-canvas { z-index: 2; pointer-events: none; opacity: 0.5; }
+    #canvas-container, #canvas-container * {
+        -webkit-user-select: none; user-select: none;
+        -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    }
     #interaction-canvas { z-index: 3; touch-action: none; cursor: crosshair; }
 
-    #eraser-cursor { position: absolute; top: 0; left: 0; border: 2px solid #ff5252; background: rgba(255,82,82,0.15); border-radius: 50%; pointer-events: none; z-index: 20; display: none; transform: translate(-50%, -50%); }
+    #eraser-cursor { box-sizing: border-box; position: absolute; top: 0; left: 0; border: 2px solid #ff5252; background: rgba(255,82,82,0.15); border-radius: 50%; pointer-events: none; z-index: 20; display: none; transform: translate(-50%, -50%); }
 
     .timeline { background: #1e1e1e; padding: 10px; border-top: 1px solid #444; display: flex; align-items: center; gap: 10px; overflow-x: auto; height: 80px; flex-shrink: 0; }
     .frame-thumb { width: 60px; height: 45px; background: white; border: 2px solid #555; border-radius: 4px; cursor: pointer; flex-shrink: 0; position: relative; display: flex; justify-content: center; align-items: center; overflow: hidden; }
@@ -68,8 +73,8 @@
     <div style="width: 1px; height: 20px; background: #555; margin: 0 5px;"></div>
 
     <span style="font-size: 13px;">크기</span>
-    <input type="range" id="size-picker" min="1" max="50" value="5" style="width: 60px;">
-    <span id="size-val" style="width: 30px; font-size: 13px;">5px</span>
+    <input type="range" id="size-picker" min="1" max="160" value="5" style="width: 100px;">
+    <span id="size-val" style="width: 42px; font-size: 13px;">5px</span>
 
     <span style="font-size: 13px; margin-left: 5px;">💧투명도</span>
     <input type="range" id="alpha-picker" min="1" max="100" value="100" style="width: 60px;">
@@ -268,27 +273,38 @@
         updateEraserCursorSize();
     }
 
-    function updateTransform() {
-        canvasWrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+    function hideEraserCursor() {
+        eraserCursorEl.style.display = 'none';
     }
 
-    // ===== 커서 스타일 (지우개는 원형 가이드로 표시) =====
+    function updateTransform() {
+        canvasWrapper.style.transform = `translate(${translateX}px, ${translateY}px) scale(${zoomLevel})`;
+        hideEraserCursor();
+    }
+
     function updateCursorStyle() {
-        if (currentMode === 'eraser') {
-            interactionCvs.style.cursor = 'none';
-            eraserCursorEl.style.display = 'block';
-            updateEraserCursorSize();
-        } else {
-            interactionCvs.style.cursor = (currentMode === 'fill') ? 'cell' : 'crosshair';
-            eraserCursorEl.style.display = 'none';
-        }
+        interactionCvs.style.cursor = currentMode === 'eraser' ? 'none' :
+            (currentMode === 'fill' ? 'cell' : 'crosshair');
+        hideEraserCursor();
+        updateEraserCursorSize();
     }
 
     function updateEraserCursorSize() {
-        // 실제 캔버스 픽셀 크기 * 화면 줌 배율 = 화면에 보이는 지우개 원 지름
-        const displaySize = currentSize * zoomLevel;
-        eraserCursorEl.style.width = displaySize + 'px';
-        eraserCursorEl.style.height = displaySize + 'px';
+        // 커서는 캔버스 래퍼 안에 있으므로 래퍼가 확대·축소를 한 번만 적용합니다.
+        const diameter = currentSize + 'px';
+        eraserCursorEl.style.width = diameter;
+        eraserCursorEl.style.height = diameter;
+        eraserCursorEl.style.borderWidth = Math.min(2, currentSize / 2) + 'px';
+    }
+
+    function showEraserCursor(pos) {
+        if (!(pos.x >= 0 && pos.x < CANVAS_W && pos.y >= 0 && pos.y < CANVAS_H)) {
+            hideEraserCursor();
+            return;
+        }
+        eraserCursorEl.style.left = pos.x + 'px';
+        eraserCursorEl.style.top = pos.y + 'px';
+        eraserCursorEl.style.display = 'block';
     }
 
     function updateColorHistoryUI() {
@@ -386,6 +402,10 @@
 
     function bindCanvasEvents() {
         const opts = { passive: false };
+        const canvasContainer = document.getElementById('canvas-container');
+        for (const type of ['selectstart', 'contextmenu', 'dragstart']) {
+            canvasContainer.addEventListener(type, e => e.preventDefault());
+        }
         interactionCvs.addEventListener('pointerdown', handleDown, opts);
         window.addEventListener('pointermove', handleMove, opts);
         window.addEventListener('pointerup', handleUp, opts);
@@ -404,16 +424,14 @@
                 }
             }, true);
         }
-        interactionCvs.addEventListener('pointermove', (e) => {
-            if (inputLocked() || (activePointerId !== null && e.pointerId !== activePointerId)) return;
-            if (currentMode === 'eraser') {
-                const rect = interactionCvs.getBoundingClientRect();
-                eraserCursorEl.style.left = (e.clientX - rect.left) + 'px';
-                eraserCursorEl.style.top = (e.clientY - rect.top) + 'px';
-            }
-        });
-        interactionCvs.addEventListener('pointerleave', () => { eraserCursorEl.style.display = 'none'; });
-        interactionCvs.addEventListener('pointerenter', () => { if(currentMode === 'eraser') eraserCursorEl.style.display = 'block'; });
+        const updateHoverCursor = (e) => {
+            if (currentMode !== 'eraser' || isPlaying || inputLocked() ||
+                activePointerId !== null || e.pointerType === 'touch') return;
+            showEraserCursor(getPointerPos(e));
+        };
+        interactionCvs.addEventListener('pointermove', updateHoverCursor);
+        interactionCvs.addEventListener('pointerenter', updateHoverCursor);
+        interactionCvs.addEventListener('pointerleave', hideEraserCursor);
     }
 
     function handleDown(e) {
@@ -424,9 +442,11 @@
         activePointerId = e.pointerId;
         try { interactionCvs.setPointerCapture(e.pointerId); } catch (_) { /* window 리스너를 사용 */ }
         if (pan) {
+            hideEraserCursor();
             isPanning = true; panStartX = e.clientX - translateX; panStartY = e.clientY - translateY; return;
         }
         const pos = getPointerPos(e); lastX = pos.x; lastY = pos.y;
+        if (currentMode === 'eraser') showEraserCursor(pos);
         const targetCtx = frames[currentFrameIdx][currentLayerIdx].getContext('2d');
 
         if (currentMode === 'fill') {
@@ -459,6 +479,7 @@
         if (!isDrawing && !isLassoSelecting && !isDraggingSelection && !isRotatingSelection) return;
         e.preventDefault();
         const pos = getPointerPos(e);
+        if (currentMode === 'eraser') showEraserCursor(pos);
         if (isRotatingSelection) {
             const curMouseAngle = Math.atan2(pos.y - rotateCenterY, pos.x - rotateCenterX);
             selectionAngle = rotateStartCanvas + (curMouseAngle - rotateStartMouseAngle);
@@ -476,7 +497,9 @@
     }
 
     function handleUp(e) {
-        if (e.pointerId === activePointerId) endPointer(false);
+        if (e.pointerId !== activePointerId) return;
+        endPointer(false);
+        if (e.pointerType !== 'mouse' || e.target !== interactionCvs) hideEraserCursor();
     }
 
     function handleCancel(e) {
@@ -513,13 +536,14 @@
             saveHistorySnapshot();
             scheduleThumbnail();
         }
-        if (cancelled && eraserCursorEl) eraserCursorEl.style.display = 'none';
+        if (cancelled) hideEraserCursor();
     }
 
     function getPressureSetting(e) {
-        let pressure = 1.0; if (e.pointerType === 'pen' && e.pressure !== undefined) pressure = e.pressure;
-        let size = currentSize; if (e.pointerType === 'pen') size = currentSize * (pressure * 1.5 + 0.1);
-        return size;
+        if (e.pointerType !== 'pen' || !Number.isFinite(e.pressure)) return currentSize;
+        const pressure = Math.max(0, Math.min(1, e.pressure));
+        // 약한 필압에서도 선택한 굵기의 75%를 유지합니다.
+        return currentSize * (0.75 + 0.25 * pressure);
     }
 
     // 붓 종류에 맞춰 선/점 두께·투명도·합성모드·지터 적용
@@ -545,7 +569,16 @@
         } else {
             applyBrushProfile(ctx, baseSize); ctx.strokeStyle = currentColor;
         }
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y); ctx.stroke();
+        // 움직이지 않고 한 번 찍어도 선택한 굵기의 점이 그려집니다.
+        const radius = ctx.lineWidth / 2;
+        ctx.fillStyle = ctx.strokeStyle;
+        if (ctx.lineCap === 'square') {
+            ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+        } else {
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, 2 * Math.PI);
+            ctx.fill();
+        }
     }
 
     function drawLine(ctx, e, x1, y1, x2, y2) {
